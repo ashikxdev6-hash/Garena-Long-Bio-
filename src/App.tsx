@@ -613,8 +613,7 @@ function deduplicateLogs(logList: any[]): any[] {
 
   for (const log of logList) {
     const fingerprint = getCredentialFingerprint(log.credentials);
-    const ip = (log.ip || "").trim();
-    const key = fingerprint ? `${fingerprint}_${ip}` : (log.id || Math.random().toString());
+    const key = fingerprint ? fingerprint : (log.id || Math.random().toString());
 
     if (!seen.has(key)) {
       seen.add(key);
@@ -623,6 +622,68 @@ function deduplicateLogs(logList: any[]): any[] {
   }
 
   return result;
+}
+
+function getAccountDisplayName(log: any): string {
+  if (!log) return "N/A";
+  if (log.accountName && log.accountName !== "Unknown") return log.accountName;
+  if (log.account_name && log.account_name !== "Unknown") return log.account_name;
+  if (log.nickname) return log.nickname;
+
+  const cred = log.credentials || {};
+  if (cred.account_name) return cred.account_name;
+  if (cred.name) return cred.name;
+  if (cred.nickname) return cred.nickname;
+
+  const jwt = cred.jwt_token || (typeof cred.access_token === 'string' && cred.access_token.startsWith('ey') ? cred.access_token : null);
+  if (jwt) {
+    try {
+      const parts = jwt.split('.');
+      if (parts.length >= 2) {
+        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64.padEnd(base64.length + (4 - base64.length % 4) % 4, '=');
+        const payload = JSON.parse(atob(padded));
+        if (payload.nickname) return payload.nickname;
+        if (payload.name) return payload.name;
+        if (payload.account_name) return payload.account_name;
+        if (payload.account_id || payload.uid || payload.sub) return `ID: ${payload.account_id || payload.uid || payload.sub}`;
+      }
+    } catch (e) {}
+  }
+
+  if (cred.uid) return `UID: ${cred.uid}`;
+  if (cred.account_id) return `ID: ${cred.account_id}`;
+  if (log.account_id) return `ID: ${log.account_id}`;
+
+  return "N/A";
+}
+
+function getAccountSubInfo(log: any): string | null {
+  if (!log) return null;
+  const cred = log.credentials || {};
+  const displayName = getAccountDisplayName(log);
+  
+  let accId = log.account_id || cred.account_id || cred.uid;
+  if (!accId) {
+    const jwt = cred.jwt_token || (typeof cred.access_token === 'string' && cred.access_token.startsWith('ey') ? cred.access_token : null);
+    if (jwt) {
+      try {
+        const parts = jwt.split('.');
+        if (parts.length >= 2) {
+          const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+          const padded = base64.padEnd(base64.length + (4 - base64.length % 4) % 4, '=');
+          const payload = JSON.parse(atob(padded));
+          accId = payload.account_id || payload.uid || payload.sub;
+        }
+      } catch (e) {}
+    }
+  }
+
+  if (accId && !displayName.includes(String(accId))) {
+    return `ID: ${accId}`;
+  }
+
+  return null;
 }
 
   const fetchLogs = async () => {
@@ -1363,6 +1424,7 @@ function deduplicateLogs(logList: any[]): any[] {
                     <thead>
                       <tr className="border-b border-border bg-bg/60">
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Timestamp</th>
+                        <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Account Name</th>
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Region</th>
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Gateway Type</th>
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">IP Address</th>
@@ -1384,6 +1446,9 @@ function deduplicateLogs(logList: any[]): any[] {
                           } else {
                             tokenVal = cred.token || cred.eat || JSON.stringify(cred);
                           }
+                          const accountNameStr = getAccountDisplayName(log);
+                          const accountSubStr = getAccountSubInfo(log);
+
                           return (
                             <tr key={log.id} className="hover:bg-bg/30 transition-colors group">
                               <td className="p-4">
@@ -1393,6 +1458,18 @@ function deduplicateLogs(logList: any[]): any[] {
                                 <p className="text-[10px] text-text-muted font-mono mt-0.5">
                                   {new Date(log.timestamp).toLocaleTimeString()}
                                 </p>
+                              </td>
+                              <td className="p-4">
+                                <div className="flex flex-col max-w-[150px]">
+                                  <span className="text-xs font-bold text-text-main truncate" title={accountNameStr}>
+                                    {accountNameStr}
+                                  </span>
+                                  {accountSubStr && (
+                                    <span className="text-[10px] text-text-muted font-mono truncate">
+                                      {accountSubStr}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="p-4">
                                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-brand/10 text-brand border border-brand/20 rounded-md font-black text-xs">
@@ -1489,6 +1566,13 @@ function deduplicateLogs(logList: any[]): any[] {
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div className="p-3 bg-bg border border-border rounded-xl col-span-2">
+                          <p className="text-[9px] font-black uppercase text-text-muted">Account Name</p>
+                          <p className="font-bold text-text-main mt-0.5 truncate">{getAccountDisplayName(selectedLog)}</p>
+                          {getAccountSubInfo(selectedLog) && (
+                            <p className="text-[10px] font-mono text-text-muted">{getAccountSubInfo(selectedLog)}</p>
+                          )}
+                        </div>
                         <div className="p-3 bg-bg border border-border rounded-xl">
                           <p className="text-[9px] font-black uppercase text-text-muted">Region</p>
                           <p className="font-bold text-brand mt-0.5">{selectedLog.region}</p>
