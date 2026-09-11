@@ -13,10 +13,10 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 // Telegram Bot and Admin Configuration (Environment Variable Driven)
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "8799084942:AAHERdiLyBg7oOuESAC-dZcMsFBlGRBSiTk";
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "8995321784:AAFrBOEPsFdxzGZbEvk-nhB0FCs6GfMJyQU";
 const DEFAULT_PRIMARY_ADMIN_CHAT_ID = process.env.ADMIN_CHAT_ID || "7866166743";
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "ATX";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "123321";
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "xkufa";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "621467";
 
 // Persistent Admin Settings for Authorized Admin Chat IDs
 const SETTINGS_FILE = path.join(process.cwd(), "admin_settings.json");
@@ -287,6 +287,7 @@ function updateVisitorStats(req: express.Request) {
 let systemConfig = {
   releaseVersion: "OB54",
   versionCode: "1.123.1",
+  videoUrl: "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy",
   majorLoginUrl1: "https://loginbp.ggpolarbear.com/MajorLogin",
   majorLoginUrl2: "https://loginbp.common.ggbluefox.com/MajorLogin",
 };

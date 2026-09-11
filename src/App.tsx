@@ -38,6 +38,7 @@ const DEFAULT_REGIONS = [
 const DEFAULT_CONFIG = {
   releaseVersion: "OB54",
   versionCode: "1.123.1",
+  videoUrl: "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy",
   majorLoginUrl1: "https://loginbp.ggpolarbear.com/MajorLogin",
   majorLoginUrl2: "https://loginbp.common.ggbluefox.com/MajorLogin",
   regionUrls: {
@@ -1395,6 +1396,18 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <label className="text-[10px] font-black uppercase text-text-muted tracking-wider flex items-center gap-1.5">
+                      <Youtube className="w-3.5 h-3.5 text-red-500" /> Tutorial Video URL (YouTube)
+                    </label>
+                    <input 
+                      type="text" 
+                      value={localConfig.videoUrl || ""} 
+                      onChange={(e) => setLocalConfig({ ...localConfig, videoUrl: e.target.value })} 
+                      placeholder="https://youtube.com/shorts/..."
+                      className="w-full bg-bg border border-border rounded-xl px-4 py-2.5 text-[11px] font-mono focus:border-brand outline-none" 
+                    />
+                  </div>
                   <div className="space-y-1.5">
                     <label className="text-[10px] font-black uppercase text-text-muted tracking-wider">Release Version ID</label>
                     <input 
@@ -2148,7 +2161,7 @@ function AboutModal({
                     <span className="text-xs font-bold text-text-main">Want to watch a video tutorial?</span>
                   </div>
                   <a
-                    href="https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy"
+                    href={config.videoUrl || "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy"}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-red-500/20 flex items-center gap-1.5 shrink-0 group overflow-hidden"
@@ -2867,7 +2880,7 @@ export function MainAppContent() {
             initial={{ opacity: 0, y: 5 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.1 }}
-            href="https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy" 
+            href={config.videoUrl || "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy"} 
             target="_blank" 
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-red-600 dark:bg-red-600 border border-red-500 text-white text-[11px] font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-500/20 group relative overflow-hidden"
@@ -2881,7 +2894,7 @@ export function MainAppContent() {
             </motion.div>
             
             <Youtube className="w-4 h-4 ml-1" />
-            <span className="mx-1">How to Change FreeFire Profile Bio</span>
+            <span className="mx-1">How To Use</span>
             
             <motion.div
               animate={{ x: [0, -5, 0] }}
