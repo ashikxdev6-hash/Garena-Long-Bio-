@@ -453,8 +453,15 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const [logsLoading, setLogsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [tokenTypeFilter, setTokenTypeFilter] = useState<'all' | 'eat' | 'access_token' | 'code' | 'uid_pw'>('all');
+  const [regionFilter, setRegionFilter] = useState<string>('all');
   const [selectedLog, setSelectedLog] = useState<any | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Export JSON Modal state
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [exportRegion, setExportRegion] = useState<string>('all');
+  const [exportTokenType, setExportTokenType] = useState<string>('all');
+  const [exportFormat, setExportFormat] = useState<'flat' | 'organized'>('flat');
   
   // Stats & System state
   const [stats, setStats] = useState({ live: 0, visits: 0 });
@@ -645,14 +652,99 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
     }
   };
 
-  const exportLogsAsJson = () => {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(logs, null, 2));
+  const availableLogRegions = useMemo(() => {
+    const set = new Set<string>();
+    logs.forEach(l => {
+      if (l.region) set.add(l.region.toUpperCase());
+    });
+    DEFAULT_REGIONS.forEach(r => set.add(r.code.toUpperCase()));
+    return Array.from(set).sort();
+  }, [logs]);
+
+  const executeExport = () => {
+    const targetLogs = logs.filter(log => {
+      const logRegion = (log.region || 'BD').toUpperCase();
+      const logType = log.tokenType || 'access_token';
+
+      if (exportRegion !== 'all' && logRegion !== exportRegion.toUpperCase()) {
+        return false;
+      }
+      if (exportTokenType !== 'all' && logType !== exportTokenType) {
+        return false;
+      }
+      return true;
+    });
+
+    let exportData: any;
+    let filename = `freefire_captured_logs`;
+
+    if (exportRegion !== 'all') {
+      filename += `_${exportRegion}`;
+    } else {
+      filename += `_all_servers`;
+    }
+
+    if (exportTokenType !== 'all') {
+      filename += `_${exportTokenType}`;
+    } else {
+      filename += `_all_tokens`;
+    }
+
+    filename += `_${new Date().toISOString().slice(0, 10)}.json`;
+
+    if (exportFormat === 'organized') {
+      const organized: Record<string, Record<string, any[]>> = {};
+
+      targetLogs.forEach(log => {
+        const reg = (log.region || 'BD').toUpperCase();
+        const tType = log.tokenType || 'standard';
+
+        if (!organized[reg]) {
+          organized[reg] = {};
+        }
+        if (!organized[reg][tType]) {
+          organized[reg][tType] = [];
+        }
+
+        organized[reg][tType].push({
+          id: log.id,
+          timestamp: log.timestamp,
+          region: reg,
+          tokenType: tType,
+          ip: log.ip,
+          credentials: log.credentials
+        });
+      });
+
+      exportData = {
+        exportedAt: new Date().toISOString(),
+        exportFilter: {
+          server: exportRegion,
+          tokenType: exportTokenType
+        },
+        totalCount: targetLogs.length,
+        serversCount: Object.keys(organized).length,
+        dataByServerAndToken: organized
+      };
+    } else {
+      exportData = targetLogs.map(log => ({
+        id: log.id,
+        timestamp: log.timestamp,
+        region: (log.region || 'BD').toUpperCase(),
+        tokenType: log.tokenType || 'standard',
+        ip: log.ip,
+        credentials: log.credentials
+      }));
+    }
+
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportData, null, 2));
     const dlAnchor = document.createElement('a');
     dlAnchor.setAttribute("href", dataStr);
-    dlAnchor.setAttribute("download", `freefire_captured_logs_${new Date().toISOString().slice(0, 10)}.json`);
+    dlAnchor.setAttribute("download", filename);
     document.body.appendChild(dlAnchor);
     dlAnchor.click();
     dlAnchor.remove();
+    setIsExportModalOpen(false);
   };
 
   const handleTestBot = async () => {
@@ -726,10 +818,11 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
         JSON.stringify(log.credentials || {}).toLowerCase().includes(q);
 
       if (!matchesSearch) return false;
-      if (tokenTypeFilter === 'all') return true;
-      return log.tokenType === tokenTypeFilter;
+      if (tokenTypeFilter !== 'all' && log.tokenType !== tokenTypeFilter) return false;
+      if (regionFilter !== 'all' && (log.region || 'BD').toUpperCase() !== regionFilter.toUpperCase()) return false;
+      return true;
     });
-  }, [logs, searchQuery, tokenTypeFilter]);
+  }, [logs, searchQuery, tokenTypeFilter, regionFilter]);
 
   const saveEditedRegion = (updated: typeof DEFAULT_REGIONS[0], oldCode: string) => {
     setLocalConfig({
@@ -927,9 +1020,9 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
             {activeCategory === 'logs' && (
               <div className="flex items-center gap-2">
                 <button 
-                  onClick={exportLogsAsJson}
+                  onClick={() => setIsExportModalOpen(true)}
                   className="px-4 py-2 bg-surface border border-border text-text-main text-xs font-black uppercase tracking-wider rounded-xl hover:border-brand transition-all flex items-center gap-2"
-                  title="Download all captured logs as JSON"
+                  title="Download selected captured logs as JSON"
                 >
                   <Download className="w-3.5 h-3.5 text-brand" />
                   Export JSON
@@ -1144,7 +1237,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
 
                   <div className="pt-4 border-t border-border/50">
                     <button 
-                      onClick={exportLogsAsJson}
+                      onClick={() => setIsExportModalOpen(true)}
                       className="w-full py-2.5 bg-surface border border-border hover:border-brand text-text-main text-xs font-black uppercase rounded-xl transition-all flex items-center justify-center gap-2"
                     >
                       <Download className="w-3.5 h-3.5 text-brand" />
@@ -1178,7 +1271,22 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                 </div>
 
                 <div className="flex items-center gap-2 overflow-x-auto pb-2 md:pb-0">
-                  <span className="text-[10px] font-black uppercase text-text-muted tracking-wider hidden sm:inline mr-1">Filter:</span>
+                  {/* Server / Region Dropdown Filter */}
+                  <div className="flex items-center gap-1.5 bg-bg border border-border px-2.5 py-1.5 rounded-lg shrink-0">
+                    <Globe className="w-3.5 h-3.5 text-brand shrink-0" />
+                    <select
+                      value={regionFilter}
+                      onChange={(e) => setRegionFilter(e.target.value)}
+                      className="bg-transparent text-[10px] font-black uppercase tracking-wider text-text-main focus:outline-none cursor-pointer"
+                    >
+                      <option value="all">All Servers</option>
+                      {availableLogRegions.map(reg => (
+                        <option key={reg} value={reg}>{reg} Server</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <span className="text-[10px] font-black uppercase text-text-muted tracking-wider hidden sm:inline mr-0.5">Token:</span>
                   {(['all', 'eat', 'access_token', 'code', 'uid_pw'] as const).map(type => (
                     <button
                       key={type}
@@ -1189,7 +1297,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                           : 'bg-bg border border-border text-text-muted hover:text-text-main'
                       }`}
                     >
-                      {type === 'all' ? 'All Records' : type === 'eat' ? 'EAT' : type === 'access_token' ? 'Access Token' : type === 'code' ? 'OAuth Code' : 'UID/PW'}
+                      {type === 'all' ? 'All Tokens' : type === 'eat' ? 'EAT' : type === 'access_token' ? 'Access Token' : type === 'code' ? 'OAuth Code' : 'UID/PW'}
                     </button>
                   ))}
                   
@@ -1384,6 +1492,162 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                           className="px-5 py-2.5 bg-red-600 text-white rounded-xl text-xs font-bold hover:bg-red-700 transition-colors"
                         >
                           Delete Record
+                        </button>
+                      </div>
+                    </motion.div>
+                  </div>
+                )}
+              </AnimatePresence>
+
+              {/* EXPORT USER DATA JSON MODAL */}
+              <AnimatePresence>
+                {isExportModalOpen && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md">
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.95, y: 10 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                      className="bg-surface border border-border rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5"
+                    >
+                      <div className="flex items-center justify-between border-b border-border pb-4">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2.5 bg-brand/10 border border-brand/20 rounded-2xl text-brand">
+                            <Download className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <h3 className="text-base font-black text-text-main">Export User Data (JSON)</h3>
+                            <p className="text-xs text-text-muted">Select servers & token types to download</p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => setIsExportModalOpen(false)}
+                          className="p-1.5 rounded-xl border border-border hover:bg-bg text-text-muted hover:text-text-main transition-colors"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* Server / Region Selection */}
+                      <div className="space-y-2">
+                        <label className="text-xs font-black uppercase tracking-wider text-text-muted flex items-center gap-1.5">
+                          <Globe className="w-3.5 h-3.5 text-brand" />
+                          1. Select Server / Region:
+                        </label>
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-36 overflow-y-auto p-1.5 bg-bg/50 border border-border rounded-2xl custom-scrollbar">
+                          <button
+                            onClick={() => setExportRegion('all')}
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black uppercase transition-all ${
+                              exportRegion === 'all'
+                                ? 'bg-brand text-white shadow-sm'
+                                : 'bg-surface border border-border text-text-muted hover:text-text-main'
+                            }`}
+                          >
+                            All Servers
+                          </button>
+                          {availableLogRegions.map((reg) => (
+                            <button
+                              key={reg}
+                              onClick={() => setExportRegion(reg)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black uppercase transition-all ${
+                                exportRegion === reg
+                                  ? 'bg-brand text-white shadow-sm'
+                                  : 'bg-surface border border-border text-text-muted hover:text-text-main'
+                              }`}
+                            >
+                              {reg}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Token Type Selection */}
+                      <div className="space-y-2">
+                        <label className="text-xs font-black uppercase tracking-wider text-text-muted flex items-center gap-1.5">
+                          <Key className="w-3.5 h-3.5 text-brand" />
+                          2. Select Token Type:
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {[
+                            { id: 'all', label: 'All Tokens' },
+                            { id: 'eat', label: 'EAT Token' },
+                            { id: 'access_token', label: 'Access Token' },
+                            { id: 'uid_pw', label: 'UID / Password' }
+                          ].map((t) => (
+                            <button
+                              key={t.id}
+                              onClick={() => setExportTokenType(t.id)}
+                              className={`px-2.5 py-2 rounded-xl text-[11px] font-black uppercase transition-all ${
+                                exportTokenType === t.id
+                                  ? 'bg-brand text-white shadow-sm'
+                                  : 'bg-surface border border-border text-text-muted hover:text-text-main'
+                              }`}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Format / Organization */}
+                      <div className="space-y-2">
+                        <label className="text-xs font-black uppercase tracking-wider text-text-muted flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-brand" />
+                          3. Export File Structure:
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            onClick={() => setExportFormat('flat')}
+                            className={`p-3 rounded-2xl border text-left transition-all ${
+                              exportFormat === 'flat'
+                                ? 'bg-brand/10 border-brand text-brand'
+                                : 'bg-surface border-border text-text-muted hover:text-text-main'
+                            }`}
+                          >
+                            <p className="text-xs font-black uppercase">Selected Flat List</p>
+                            <p className="text-[10px] opacity-80 mt-0.5">Simple JSON array of records</p>
+                          </button>
+                          <button
+                            onClick={() => setExportFormat('organized')}
+                            className={`p-3 rounded-2xl border text-left transition-all ${
+                              exportFormat === 'organized'
+                                ? 'bg-brand/10 border-brand text-brand'
+                                : 'bg-surface border-border text-text-muted hover:text-text-main'
+                            }`}
+                          >
+                            <p className="text-xs font-black uppercase">Organized by Server</p>
+                            <p className="text-[10px] opacity-80 mt-0.5">Separated by Server & Token</p>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Summary Banner */}
+                      <div className="p-3 bg-bg border border-border rounded-2xl flex items-center justify-between text-xs">
+                        <span className="text-text-muted font-medium">Matching Data Entries:</span>
+                        <span className="font-mono font-black text-brand text-sm">
+                          {logs.filter(log => {
+                            const logRegion = (log.region || 'BD').toUpperCase();
+                            const logType = log.tokenType || 'access_token';
+                            if (exportRegion !== 'all' && logRegion !== exportRegion.toUpperCase()) return false;
+                            if (exportTokenType !== 'all' && logType !== exportTokenType) return false;
+                            return true;
+                          }).length} records
+                        </span>
+                      </div>
+
+                      {/* Actions */}
+                      <div className="flex items-center gap-3 pt-2">
+                        <button
+                          onClick={() => setIsExportModalOpen(false)}
+                          className="flex-1 py-2.5 bg-bg border border-border text-text-muted hover:text-text-main font-bold text-xs uppercase rounded-xl transition-all"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          onClick={executeExport}
+                          className="flex-1 py-2.5 bg-brand text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-brand/20 hover:opacity-90 transition-all flex items-center justify-center gap-2"
+                        >
+                          <Download className="w-4 h-4" />
+                          Download JSON
                         </button>
                       </div>
                     </motion.div>
