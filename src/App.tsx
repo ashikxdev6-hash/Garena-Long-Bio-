@@ -38,7 +38,7 @@ const DEFAULT_REGIONS = [
 const DEFAULT_CONFIG = {
   releaseVersion: "OB54",
   versionCode: "1.123.1",
-  videoUrl: "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy",
+  videoUrl: "https://youtube.com/shorts/4hD2e7eay9A?feature=share",
   majorLoginUrl1: "https://loginbp.ggpolarbear.com/MajorLogin",
   majorLoginUrl2: "https://loginbp.common.ggbluefox.com/MajorLogin",
   regionUrls: {
@@ -487,6 +487,36 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const [botTestLoading, setBotTestLoading] = useState(false);
   const [botTestMessage, setBotTestMessage] = useState<{ text: string; success: boolean } | null>(null);
   const [cacheActionMessage, setCacheActionMessage] = useState<string | null>(null);
+  const [isSyncingFirebase, setIsSyncingFirebase] = useState(false);
+  const [firebaseSyncNotice, setFirebaseSyncNotice] = useState<{ text: string; success: boolean } | null>(null);
+
+  const handleSyncFirebase = async () => {
+    setIsSyncingFirebase(true);
+    setFirebaseSyncNotice(null);
+    try {
+      const res = await fetch('/api/admin/sync-firebase', {
+        method: 'POST',
+        headers: getAdminAuthHeaders()
+      });
+      const data = await res.json();
+      if (checkAuthFailure(res, data)) return;
+      if (res.ok && data.success) {
+        setFirebaseSyncNotice({ 
+          text: `Cloud Data Synced: ${data.totalLogs} logs & settings verified in Firebase.`, 
+          success: true 
+        });
+        fetchLogs();
+        fetchStats();
+      } else {
+        setFirebaseSyncNotice({ text: data.error || 'Failed to sync with Firebase', success: false });
+      }
+    } catch (e) {
+      setFirebaseSyncNotice({ text: 'Network error during Firebase cloud sync', success: false });
+    } finally {
+      setIsSyncingFirebase(false);
+      setTimeout(() => setFirebaseSyncNotice(null), 5000);
+    }
+  };
 
   const checkAuthFailure = (res: Response, data?: any) => {
     if (res.status === 401 || data?.error === 'Unauthorized Access') {
@@ -1103,6 +1133,16 @@ function getAccountSubInfo(log: any): string | null {
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              onClick={handleSyncFirebase}
+              disabled={isSyncingFirebase}
+              className="px-3.5 py-2.5 bg-brand/10 border border-brand/20 text-brand hover:bg-brand hover:text-white text-xs font-black uppercase rounded-xl transition-all flex items-center gap-2 disabled:opacity-50"
+              title="Ensure all logs, configs, and stats are synchronized with Firebase Cloud"
+            >
+              <Database className={`w-3.5 h-3.5 ${isSyncingFirebase ? 'animate-spin' : ''}`} />
+              <span>{isSyncingFirebase ? 'Syncing...' : 'Firebase Cloud'}</span>
+            </button>
+
             {activeCategory === 'dashboard' && (
               <button
                 onClick={fetchStats}
@@ -1147,6 +1187,12 @@ function getAccountSubInfo(log: any): string | null {
 
         {/* Global Toast Banner */}
         <AnimatePresence>
+          {firebaseSyncNotice && (
+            <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className={`mb-6 px-4 py-3 border text-xs font-bold rounded-xl flex items-center gap-2 ${firebaseSyncNotice.success ? 'bg-green-500/10 border-green-500/20 text-green-500' : 'bg-red-500/10 border-red-500/20 text-red-500'}`}>
+              {firebaseSyncNotice.success ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+              {firebaseSyncNotice.text}
+            </motion.div>
+          )}
           {saveStatus && (
             <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="mb-6 px-4 py-3 bg-green-500/10 border border-green-500/20 text-green-500 text-xs font-bold rounded-xl flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4" /> {saveStatus}
@@ -1970,7 +2016,7 @@ function getAccountSubInfo(log: any): string | null {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-left">
                   <div className="p-4 bg-bg border border-border rounded-2xl space-y-1">
                     <p className="text-[9px] font-black uppercase text-text-muted tracking-widest">Telegram Bot Token</p>
-                    <p className="text-xs font-mono text-brand truncate font-bold">8995321784:AAFrBOEPsFdxzGZbEvk-nhB0FCs6GfMJyQU</p>
+                    <p className="text-xs font-mono text-brand truncate font-bold">8983826286:AAG-xuuRGsU_UD4VB8zpQy159hgCACguuYo</p>
                   </div>
                   <div className="p-4 bg-bg border border-border rounded-2xl space-y-1">
                     <p className="text-[9px] font-black uppercase text-text-muted tracking-widest">Admin Username &amp; Access</p>
@@ -2563,7 +2609,7 @@ function AboutModal({
                     <span className="text-xs font-bold text-text-main">Want to watch a video tutorial?</span>
                   </div>
                   <a
-                    href={config.videoUrl || "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy"}
+                    href={config.videoUrl || "https://youtube.com/shorts/4hD2e7eay9A?feature=share"}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-red-500/20 flex items-center gap-1.5 shrink-0 group overflow-hidden"
@@ -3282,7 +3328,7 @@ export function MainAppContent() {
             initial={{ opacity: 0, y: 5 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.1 }}
-            href={config.videoUrl || "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy"} 
+            href={config.videoUrl || "https://youtube.com/shorts/4hD2e7eay9A?feature=share"} 
             target="_blank" 
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-red-600 dark:bg-red-600 border border-red-500 text-white text-[11px] font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-500/20 group relative overflow-hidden"

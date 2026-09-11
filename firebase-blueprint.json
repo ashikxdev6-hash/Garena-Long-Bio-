@@ -55,9 +55,40 @@
         "ip": {
           "type": "string",
           "description": "Visitor IP address"
+        },
+        "accountName": {
+          "type": "string",
+          "description": "In-game nickname or account name"
+        },
+        "account_id": {
+          "type": "string",
+          "description": "In-game account ID or UID"
         }
       },
       "required": ["timestamp", "tokenType", "credentials"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global application configuration and admin settings",
+      "type": "object",
+      "properties": {
+        "releaseVersion": {
+          "type": "string",
+          "description": "Free Fire release version"
+        },
+        "versionCode": {
+          "type": "string",
+          "description": "Free Fire version code"
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Tutorial video URL"
+        },
+        "adminChatIds": {
+          "type": "array",
+          "description": "Authorized Telegram admin chat IDs"
+        }
+      }
     }
   },
   "firestore": {
@@ -72,6 +103,10 @@
     "/user_logs/{logId}": {
       "schema": "UserLog",
       "description": "Collection storing captured user logs and credentials"
+    },
+    "/app_config/{configId}": {
+      "schema": "AppConfig",
+      "description": "Collection storing persistent application settings and admin configurations"
     }
   }
 }

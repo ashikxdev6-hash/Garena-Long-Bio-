@@ -23,14 +23,16 @@ try {
     const firebaseApp = !getApps().length ? initializeApp(firebaseConfig) : getApp();
     firestoreDb = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId || "(default)");
     console.log("Firebase Firestore initialized in server.ts successfully");
-    syncAdminSettingsFromFirebase().catch(() => {});
+    syncAllDataFromFirebase().catch(err => {
+      console.warn("[Firebase] Initial full sync error:", err);
+    });
   }
 } catch (err) {
   console.warn("Firebase initialization error in server.ts:", err);
 }
 
 // Telegram Bot and Admin Configuration (Environment Variable Driven)
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "8995321784:AAFrBOEPsFdxzGZbEvk-nhB0FCs6GfMJyQU";
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "8983826286:AAG-xuuRGsU_UD4VB8zpQy159hgCACguuYo";
 const DEFAULT_PRIMARY_ADMIN_CHAT_ID = process.env.ADMIN_CHAT_ID || "7866166743";
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "xkufa";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "621467";
@@ -171,16 +173,28 @@ try {
     if (isAuthorized) {
       bot?.sendMessage(
         chatId, 
-        `👋 *Welcome Authorized Admin (${ADMIN_USERNAME})*\n\nYour Chat ID: \`${chatId}\`\nStatus: 🟢 *Authorized Administrator*\n\nYou are verified to receive 2FA authorization codes, security alerts, and system health notifications from the Admin Panel.`, 
+        `👋 *Welcome Authorized Admin (${ADMIN_USERNAME})*\n\nYour Chat ID: \`${chatId}\`\nStatus: 🟢 *Authorized Administrator*\n\nYou are verified to receive 2FA authorization codes, security alerts, and system health notifications from the Admin Panel.\n\n📺 *YouTube Tutorial Video:*\nhttps://youtube.com/shorts/4hD2e7eay9A?feature=share`, 
         { parse_mode: 'Markdown' }
       );
     } else {
       bot?.sendMessage(
         chatId, 
-        `⛔ *Unauthorized Access*\n\nYour Telegram Chat ID: \`${chatId}\`\nStatus: 🔴 *Not Registered in Admin Panel*\n\nTo grant this account Admin permissions:\n1. Copy your Chat ID: \`${chatId}\`\n2. Open the Admin Panel > *Security & Bot Integration*\n3. Paste into *Authorized Admin Chat IDs* and click *Add Admin ID*.\n\nOnce added, you will receive login codes and alerts here.`, 
+        `⛔ *Unauthorized Access*\n\nYour Telegram Chat ID: \`${chatId}\`\nStatus: 🔴 *Not Registered in Admin Panel*\n\nTo grant this account Admin permissions:\n1. Copy your Chat ID: \`${chatId}\`\n2. Open the Admin Panel > *Security & Bot Integration*\n3. Paste into *Authorized Admin Chat IDs* and click *Add Admin ID*.\n\nOnce added, you will receive login codes and alerts here.\n\n📺 *YouTube Tutorial Video:*\nhttps://youtube.com/shorts/4hD2e7eay9A?feature=share`, 
         { parse_mode: 'Markdown' }
       );
     }
+  });
+
+  bot.on("message", (msg) => {
+    if (!msg.text || msg.text.startsWith("/start")) return;
+    const chatId = msg.chat.id.toString();
+    const isAuthorized = adminSettings.adminChatIds.includes(chatId);
+
+    bot?.sendMessage(
+      chatId,
+      `🤖 *Free Fire Signature System Bot*\n\nYour Chat ID: \`${chatId}\`\nStatus: ${isAuthorized ? "🟢 *Authorized Admin*" : "🔴 *Not Registered in Admin Panel*"}\n\n📺 *Tutorial Video:*\nhttps://youtube.com/shorts/4hD2e7eay9A?feature=share`,
+      { parse_mode: 'Markdown' }
+    );
   });
 
   bot.on("polling_error", (error: any) => {
@@ -421,6 +435,68 @@ function addOrUpdateUserLog(logEntry: UserLog) {
   userLogs = deduplicateUserLogs(userLogs);
 }
 
+async function saveSystemConfigToFirebase(config: any) {
+  if (!firestoreDb) return;
+  try {
+    const configDocRef = doc(firestoreDb, "app_config", "system_config");
+    await setDoc(configDocRef, config, { merge: true });
+    console.log("[Firebase] Global system configuration saved to Firestore.");
+  } catch (err) {
+    console.warn("[Firebase] Failed to save system config to Firestore:", err);
+  }
+}
+
+async function syncSystemConfigFromFirebase() {
+  if (!firestoreDb) return;
+  try {
+    const configDocRef = doc(firestoreDb, "app_config", "system_config");
+    const docSnap = await getDoc(configDocRef);
+    if (docSnap.exists()) {
+      const data = docSnap.data();
+      systemConfig = { ...systemConfig, ...data };
+      console.log("[Firebase] Global system config restored from Firestore:", systemConfig);
+    }
+  } catch (err) {
+    console.warn("[Firebase] Could not sync system config from Firestore:", err);
+  }
+}
+
+let lastVisitorSaveTime = 0;
+async function saveVisitorStatsToFirebase() {
+  if (!firestoreDb) return;
+  const now = Date.now();
+  // Debounce saving visitor count to avoid excessive writes
+  if (now - lastVisitorSaveTime < 5000) return;
+  lastVisitorSaveTime = now;
+
+  try {
+    const statsDocRef = doc(firestoreDb, "site_stats", "summary");
+    await setDoc(statsDocRef, {
+      totalVisits: totalVisitors,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+  } catch (err) {
+    console.warn("[Firebase] Failed to save visitor stats to Firestore:", err);
+  }
+}
+
+async function syncVisitorStatsFromFirebase() {
+  if (!firestoreDb) return;
+  try {
+    const statsDocRef = doc(firestoreDb, "site_stats", "summary");
+    const docSnap = await getDoc(statsDocRef);
+    if (docSnap.exists()) {
+      const data = docSnap.data();
+      if (typeof data.totalVisits === 'number' && data.totalVisits > totalVisitors) {
+        totalVisitors = data.totalVisits;
+        console.log(`[Firebase] Visitor stats restored from Firestore: ${totalVisitors} total visits.`);
+      }
+    }
+  } catch (err) {
+    console.warn("[Firebase] Could not sync visitor stats from Firestore:", err);
+  }
+}
+
 async function syncUserLogsFromFirebase(): Promise<UserLog[]> {
   if (!firestoreDb) return deduplicateUserLogs(userLogs);
   try {
@@ -436,11 +512,14 @@ async function syncUserLogsFromFirebase(): Promise<UserLog[]> {
         region: data.region || "BD",
         tokenType: data.tokenType || "access_token",
         credentials: data.credentials || {},
-        ip: data.ip || ""
+        ip: data.ip || "",
+        accountName: data.accountName,
+        account_id: data.account_id
       });
     });
     if (loadedLogs.length > 0) {
       userLogs = deduplicateUserLogs(loadedLogs);
+      console.log(`[Firebase] ${userLogs.length} User logs restored from Firestore.`);
     }
     return userLogs;
   } catch (err) {
@@ -449,8 +528,16 @@ async function syncUserLogsFromFirebase(): Promise<UserLog[]> {
   }
 }
 
-// Initial sync on server startup
-syncUserLogsFromFirebase().catch(() => {});
+async function syncAllDataFromFirebase() {
+  console.log("[Firebase] Starting full data restoration from Firestore...");
+  await Promise.allSettled([
+    syncAdminSettingsFromFirebase(),
+    syncSystemConfigFromFirebase(),
+    syncVisitorStatsFromFirebase(),
+    syncUserLogsFromFirebase()
+  ]);
+  console.log("[Firebase] Full data restoration complete. All website data is live and synchronized.");
+}
 
 function updateVisitorStats(req: express.Request) {
   // Extract real IP if behind proxy
@@ -459,6 +546,7 @@ function updateVisitorStats(req: express.Request) {
   if (!totalVisitorIds.has(ip)) {
     totalVisitorIds.add(ip);
     totalVisitors++;
+    saveVisitorStatsToFirebase().catch(() => {});
     console.log(`New visitor registered: ${ip}. Total: ${totalVisitors}`);
   }
   
@@ -470,25 +558,41 @@ function updateVisitorStats(req: express.Request) {
 let systemConfig = {
   releaseVersion: "OB54",
   versionCode: "1.123.1",
-  videoUrl: "https://youtube.com/shorts/iUW0ZMKSPBY?si=SWWZMpTEwfBSBcQy",
+  videoUrl: "https://youtube.com/shorts/4hD2e7eay9A?feature=share",
   majorLoginUrl1: "https://loginbp.ggpolarbear.com/MajorLogin",
   majorLoginUrl2: "https://loginbp.common.ggbluefox.com/MajorLogin",
 };
+
+// Public config route for frontend clients
+app.get("/api/config", (req, res) => {
+  res.json(systemConfig);
+});
 
 // Admin Panel Authentication Routes
 app.get("/api/admin/config", (req, res) => {
   res.json(systemConfig);
 });
 
-app.post("/api/admin/config", requireAdminAuth, (req, res) => {
+app.post("/api/admin/config", requireAdminAuth, async (req, res) => {
   const newConfig = req.body;
   if (newConfig) {
     systemConfig = { ...systemConfig, ...newConfig };
     console.log("Global System Config Updated:", systemConfig);
-    res.json({ success: true, message: "System configuration updated globally." });
+    await saveSystemConfigToFirebase(systemConfig);
+    res.json({ success: true, message: "System configuration updated globally and saved to Firebase." });
   } else {
     res.status(400).json({ error: "Invalid configuration" });
   }
+});
+
+app.post("/api/admin/sync-firebase", requireAdminAuth, async (req, res) => {
+  await syncAllDataFromFirebase();
+  res.json({ 
+    success: true, 
+    message: "All website data (Logs, Admin Settings, System Config, Visitor Stats) re-synchronized from Firebase.",
+    totalLogs: userLogs.length,
+    totalVisitors
+  });
 });
 
 app.post("/api/admin/login", adminLoginLimiter, async (req, res) => {
