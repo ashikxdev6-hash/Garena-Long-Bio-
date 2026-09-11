@@ -3166,7 +3166,7 @@ export function MainAppContent() {
                             className="flex items-center gap-2 text-[11px] font-bold px-3 py-2 rounded-xl border bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
-                            <span>Token captured successfully</span>
+                            <span>Token successfully</span>
                           </motion.div>
                         )}
 
