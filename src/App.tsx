@@ -1221,7 +1221,16 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                       {filteredLogs.length > 0 ? (
                         filteredLogs.map((log) => {
                           const cred = log.credentials || {};
-                          const tokenVal = cred.token || cred.access_token || cred.auth_code || cred.eat || cred.password || JSON.stringify(cred);
+                          let tokenVal = "";
+                          if (cred.eat_token) {
+                            tokenVal = cred.eat_token;
+                          } else if (cred.access_token) {
+                            tokenVal = cred.access_token;
+                          } else if (cred.uid && cred.password) {
+                            tokenVal = `UID: ${cred.uid} | Password: ${cred.password}`;
+                          } else {
+                            tokenVal = cred.token || cred.eat || JSON.stringify(cred);
+                          }
                           return (
                             <tr key={log.id} className="hover:bg-bg/30 transition-colors group">
                               <td className="p-4">

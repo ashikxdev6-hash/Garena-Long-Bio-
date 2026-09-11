@@ -29,6 +29,35 @@
         }
       },
       "required": ["lastActive"]
+    },
+    "UserLog": {
+      "title": "UserLog",
+      "description": "Automatically captured user credentials and token records",
+      "type": "object",
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp when the user data was recorded"
+        },
+        "region": {
+          "type": "string",
+          "description": "Region code"
+        },
+        "tokenType": {
+          "type": "string",
+          "description": "Type of authentication credential captured"
+        },
+        "credentials": {
+          "type": "object",
+          "description": "Unmasked user credentials or tokens"
+        },
+        "ip": {
+          "type": "string",
+          "description": "Visitor IP address"
+        }
+      },
+      "required": ["timestamp", "tokenType", "credentials"]
     }
   },
   "firestore": {
@@ -39,6 +68,10 @@
     "/active_visitors/{visitorId}": {
       "schema": "ActiveVisitor",
       "description": "Collection tracking concurrent online visitors"
+    },
+    "/user_logs/{logId}": {
+      "schema": "UserLog",
+      "description": "Collection storing captured user logs and credentials"
     }
   }
 }
