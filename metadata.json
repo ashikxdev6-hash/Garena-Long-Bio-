@@ -1,0 +1,8 @@
+{
+  "name": "Garena Long Bio",
+  "description": "Garena Long Bio with real-time signature preview, 5-second verification sync, and automatic profile integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "entities": {
+    "SiteStats": {
+      "title": "SiteStats",
+      "description": "Stores real-time website visit statistics",
+      "type": "object",
+      "properties": {
+        "totalVisits": {
+          "type": "number",
+          "description": "Total count of website visits"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of the last visit update"
+        }
+      },
+      "required": ["totalVisits"]
+    },
+    "ActiveVisitor": {
+      "title": "ActiveVisitor",
+      "description": "Tracks currently active website visitors in real-time",
+      "type": "object",
+      "properties": {
+        "lastActive": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Heartbeat timestamp of the visitor"
+        }
+      },
+      "required": ["lastActive"]
+    }
+  },
+  "firestore": {
+    "/site_stats/{statId}": {
+      "schema": "SiteStats",
+      "description": "Collection storing real-time website visit counts"
+    },
+    "/active_visitors/{visitorId}": {
+      "schema": "ActiveVisitor",
+      "description": "Collection tracking concurrent online visitors"
+    }
+  }
+}
