@@ -820,7 +820,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
             </div>
             <div>
               <h1 className="text-sm font-black tracking-tighter uppercase leading-none">Admin Panel</h1>
-              <p className="text-[10px] text-text-muted font-bold mt-1 uppercase">ATX System v3.2</p>
+              <p className="text-[10px] text-text-muted font-bold mt-1 uppercase">Owner: X-KUFA System v3.2</p>
             </div>
           </div>
         </div>
@@ -892,7 +892,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                 {categories.find(c => c.id === activeCategory)?.label}
               </h2>
               <span className="text-[10px] font-mono px-2 py-0.5 bg-brand/10 text-brand rounded-md font-bold">
-                Admin: ATX
+                Owner: X-KUFA
               </span>
             </div>
             <p className="text-text-muted text-xs font-medium mt-1">
@@ -1568,11 +1568,11 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-left">
                   <div className="p-4 bg-bg border border-border rounded-2xl space-y-1">
                     <p className="text-[9px] font-black uppercase text-text-muted tracking-widest">Telegram Bot Token</p>
-                    <p className="text-xs font-mono text-brand truncate font-bold">8799084942:AAHERdiLyBg7oOuESAC-dZcMsFBlGRBSiTk</p>
+                    <p className="text-xs font-mono text-brand truncate font-bold">8995321784:AAFrBOEPsFdxzGZbEvk-nhB0FCs6GfMJyQU</p>
                   </div>
                   <div className="p-4 bg-bg border border-border rounded-2xl space-y-1">
                     <p className="text-[9px] font-black uppercase text-text-muted tracking-widest">Admin Username &amp; Access</p>
-                    <p className="text-xs font-mono text-text-main font-bold">ATX &bull; 2FA Secured</p>
+                    <p className="text-xs font-mono text-text-main font-bold">X-KUFA &bull; 2FA Secured</p>
                   </div>
                 </div>
               </div>
