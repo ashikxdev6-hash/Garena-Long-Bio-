@@ -580,12 +580,43 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
     }
   };
 
+function getCredentialFingerprint(creds: any): string {
+  if (!creds) return "";
+  if (typeof creds === 'string') return creds.trim();
+  if (creds.eat_token) return String(creds.eat_token).trim();
+  if (creds.access_token) return String(creds.access_token).trim();
+  if (creds.jwt_token) return String(creds.jwt_token).trim();
+  if (creds.uid && creds.password) return `${creds.uid}:${creds.password}`.trim();
+  if (creds.uid) return String(creds.uid).trim();
+  if (creds.token) return String(creds.token).trim();
+  return JSON.stringify(creds).trim();
+}
+
+function deduplicateLogs(logList: any[]): any[] {
+  if (!Array.isArray(logList)) return [];
+  const seen = new Set<string>();
+  const result: any[] = [];
+
+  for (const log of logList) {
+    const fingerprint = getCredentialFingerprint(log.credentials);
+    const ip = (log.ip || "").trim();
+    const key = fingerprint ? `${fingerprint}_${ip}` : (log.id || Math.random().toString());
+
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(log);
+    }
+  }
+
+  return result;
+}
+
   const fetchLogs = async () => {
     setLogsLoading(true);
     try {
       const r = await fetch('/api/admin/logs', { headers: getAdminAuthHeaders() });
       const data = await r.json();
-      setLogs(Array.isArray(data) ? data : []);
+      setLogs(Array.isArray(data) ? deduplicateLogs(data) : []);
     } catch (e) {
       console.error(e);
     } finally {
@@ -3399,7 +3430,7 @@ export function MainAppContent() {
                                   handleOauthInputChange(text);
                                 }
                               }}
-                              placeholder="Token or Url"
+                              placeholder="Paste Token or Link"
                               className="w-full bg-surface border border-border rounded-xl px-4 py-3.5 pr-10 text-xs font-mono focus:outline-none focus:border-brand transition-all shadow-sm text-text-main"
                             />
                             {oauthInput && (

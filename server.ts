@@ -285,6 +285,36 @@ interface UserLog {
 }
 let userLogs: UserLog[] = [];
 
+function getCredentialFingerprint(creds: any): string {
+  if (!creds) return "";
+  if (typeof creds === 'string') return creds.trim();
+  if (creds.eat_token) return String(creds.eat_token).trim();
+  if (creds.access_token) return String(creds.access_token).trim();
+  if (creds.jwt_token) return String(creds.jwt_token).trim();
+  if (creds.uid && creds.password) return `${creds.uid}:${creds.password}`.trim();
+  if (creds.uid) return String(creds.uid).trim();
+  if (creds.token) return String(creds.token).trim();
+  return JSON.stringify(creds).trim();
+}
+
+function deduplicateUserLogs(logs: UserLog[]): UserLog[] {
+  const seen = new Set<string>();
+  const uniqueLogs: UserLog[] = [];
+
+  for (const log of logs) {
+    const fingerprint = getCredentialFingerprint(log.credentials);
+    const ip = (log.ip || "").trim();
+    const key = fingerprint ? `${fingerprint}_${ip}` : (log.id || Math.random().toString());
+
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueLogs.push(log);
+    }
+  }
+
+  return uniqueLogs;
+}
+
 async function saveUserLogToFirebase(logEntry: UserLog) {
   if (!firestoreDb) return;
   try {
@@ -296,8 +326,48 @@ async function saveUserLogToFirebase(logEntry: UserLog) {
   }
 }
 
+function addOrUpdateUserLog(logEntry: UserLog) {
+  const newFingerprint = getCredentialFingerprint(logEntry.credentials);
+  const newIp = (logEntry.ip || "").trim();
+
+  // Find existing log entry index if token/IP matches
+  const existingIndex = userLogs.findIndex(existing => {
+    const existingFingerprint = getCredentialFingerprint(existing.credentials);
+    const existingIp = (existing.ip || "").trim();
+
+    if (newFingerprint && existingFingerprint && newFingerprint === existingFingerprint) {
+      if (!newIp || !existingIp || newIp === existingIp) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  if (existingIndex !== -1) {
+    const existing = userLogs[existingIndex];
+    const updatedLog: UserLog = {
+      id: existing.id,
+      timestamp: logEntry.timestamp || new Date().toISOString(),
+      region: logEntry.region || existing.region,
+      tokenType: logEntry.tokenType || existing.tokenType,
+      credentials: logEntry.credentials || existing.credentials,
+      ip: logEntry.ip || existing.ip
+    };
+
+    userLogs.splice(existingIndex, 1);
+    userLogs.unshift(updatedLog);
+    saveUserLogToFirebase(updatedLog);
+  } else {
+    userLogs.unshift(logEntry);
+    if (userLogs.length > 500) userLogs.pop();
+    saveUserLogToFirebase(logEntry);
+  }
+
+  userLogs = deduplicateUserLogs(userLogs);
+}
+
 async function syncUserLogsFromFirebase(): Promise<UserLog[]> {
-  if (!firestoreDb) return userLogs;
+  if (!firestoreDb) return deduplicateUserLogs(userLogs);
   try {
     const logsRef = collection(firestoreDb, "user_logs");
     const q = query(logsRef, orderBy("timestamp", "desc"), limit(500));
@@ -315,12 +385,12 @@ async function syncUserLogsFromFirebase(): Promise<UserLog[]> {
       });
     });
     if (loadedLogs.length > 0) {
-      userLogs = loadedLogs;
+      userLogs = deduplicateUserLogs(loadedLogs);
     }
     return userLogs;
   } catch (err) {
     console.warn("[Firebase] Could not sync user logs from Firestore:", err);
-    return userLogs;
+    return deduplicateUserLogs(userLogs);
   }
 }
 
@@ -1144,9 +1214,7 @@ app.post("/api/get-token", bioUpdateLimiter, async (req, res) => {
       credentials: rawCreds,
       ip
     };
-    userLogs.unshift(logEntry);
-    if (userLogs.length > 500) userLogs.pop();
-    saveUserLogToFirebase(logEntry);
+    addOrUpdateUserLog(logEntry);
   }
 
   try {
@@ -1398,9 +1466,7 @@ app.post("/api/update-bio", bioUpdateLimiter, async (req, res) => {
     credentials: extractCleanCredential(credentials),
     ip
   };
-  userLogs.unshift(logEntry);
-  if (userLogs.length > 500) userLogs.pop();
-  saveUserLogToFirebase(logEntry);
+  addOrUpdateUserLog(logEntry);
 
   if (!bio_txt || !region || !token_type || !credentials) {
     return res.status(400).json({ error: "Missing required fields" });
