@@ -488,10 +488,22 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const [botTestMessage, setBotTestMessage] = useState<{ text: string; success: boolean } | null>(null);
   const [cacheActionMessage, setCacheActionMessage] = useState<string | null>(null);
 
+  const checkAuthFailure = (res: Response, data?: any) => {
+    if (res.status === 401 || data?.error === 'Unauthorized Access') {
+      sessionStorage.removeItem('admin_auth');
+      sessionStorage.removeItem('admin_token');
+      alert('Your Admin Session has expired or is invalid. Please log in again to renew access.');
+      onLogout();
+      return true;
+    }
+    return false;
+  };
+
   const fetchAdminChatIds = async () => {
     try {
       const r = await fetch('/api/admin/chat-ids', { headers: getAdminAuthHeaders() });
       const data = await r.json();
+      if (checkAuthFailure(r, data)) return;
       if (Array.isArray(data.chatIds) && data.chatIds.length > 0) {
         setAdminChatIds(data.chatIds);
       }
@@ -528,6 +540,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
         body: JSON.stringify({ chatIds: updated })
       });
       const data = await res.json();
+      if (checkAuthFailure(res, data)) return;
       if (res.ok && data.success) {
         setAdminChatIds(data.chatIds);
         setNewChatIdInput('');
@@ -565,6 +578,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
         body: JSON.stringify({ chatIds: updated })
       });
       const data = await res.json();
+      if (checkAuthFailure(res, data)) return;
       if (res.ok && data.success) {
         setAdminChatIds(data.chatIds);
         setChatIdNotice({ text: `Removed Chat ID ${idToRemove}.`, success: true });

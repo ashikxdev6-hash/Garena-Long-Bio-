@@ -9,7 +9,7 @@ import cors from "cors";
 
 import TelegramBot from "node-telegram-bot-api";
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getFirestore, collection, doc, setDoc, deleteDoc, getDocs, query, orderBy, limit } from "firebase/firestore";
+import { getFirestore, collection, doc, setDoc, deleteDoc, getDocs, getDoc, query, orderBy, limit } from "firebase/firestore";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -23,6 +23,7 @@ try {
     const firebaseApp = !getApps().length ? initializeApp(firebaseConfig) : getApp();
     firestoreDb = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId || "(default)");
     console.log("Firebase Firestore initialized in server.ts successfully");
+    syncAdminSettingsFromFirebase().catch(() => {});
   }
 } catch (err) {
   console.warn("Firebase initialization error in server.ts:", err);
@@ -41,32 +42,112 @@ interface AdminSettings {
   adminChatIds: string[];
 }
 
+const activeAdminSessions = new Map<string, { username: string; expiresAt: number }>();
+
+function createAdminSession(username: string): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = Date.now() + 24 * 60 * 60 * 1000; // 24 hours session TTL
+  activeAdminSessions.set(token, { username, expiresAt });
+  saveAdminSettings(adminSettings);
+  return token;
+}
+
+function verifyAdminSession(token?: string): boolean {
+  if (!token) return false;
+  const session = activeAdminSessions.get(token);
+  if (!session) return false;
+  if (Date.now() > session.expiresAt) {
+    activeAdminSessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
 function loadAdminSettings(): AdminSettings {
+  let settings: AdminSettings = {
+    adminChatIds: [DEFAULT_PRIMARY_ADMIN_CHAT_ID]
+  };
+
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.adminChatIds) && parsed.adminChatIds.length > 0) {
-        // Ensure clean string IDs
         const ids = parsed.adminChatIds.map((id: any) => String(id).trim()).filter(Boolean);
         if (ids.length > 0) {
-          return { adminChatIds: ids };
+          settings.adminChatIds = ids;
+        }
+      }
+      if (parsed.sessions && typeof parsed.sessions === 'object') {
+        const now = Date.now();
+        for (const [tok, sess] of Object.entries(parsed.sessions)) {
+          const s = sess as { username: string; expiresAt: number };
+          if (s && s.expiresAt > now) {
+            activeAdminSessions.set(tok, s);
+          }
         }
       }
     }
   } catch (e) {
     console.error("Failed to read admin_settings.json:", e);
   }
-  return {
-    adminChatIds: [DEFAULT_PRIMARY_ADMIN_CHAT_ID]
-  };
+  return settings;
 }
 
 function saveAdminSettings(settings: AdminSettings) {
   try {
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), "utf-8");
+    const sessionsObj: Record<string, { username: string; expiresAt: number }> = {};
+    for (const [tok, sess] of activeAdminSessions.entries()) {
+      if (sess.expiresAt > Date.now()) {
+        sessionsObj[tok] = sess;
+      }
+    }
+    const toSave = {
+      adminChatIds: settings.adminChatIds,
+      sessions: sessionsObj
+    };
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(toSave, null, 2), "utf-8");
+
+    if (firestoreDb) {
+      setDoc(doc(firestoreDb, "app_config", "admin_settings"), toSave, { merge: true }).catch(err => {
+        console.warn("[Firebase] Failed to save admin settings to Firestore:", err);
+      });
+    }
   } catch (e) {
     console.error("Failed to save admin_settings.json:", e);
+  }
+}
+
+async function syncAdminSettingsFromFirebase() {
+  if (!firestoreDb) return;
+  try {
+    const docRef = doc(firestoreDb, "app_config", "admin_settings");
+    const docSnap = await getDoc(docRef);
+    if (docSnap.exists()) {
+      const data = docSnap.data();
+      if (Array.isArray(data.adminChatIds) && data.adminChatIds.length > 0) {
+        const uniqueIds = Array.from(new Set([...adminSettings.adminChatIds, ...data.adminChatIds.map((i: any) => String(i).trim())]));
+        adminSettings.adminChatIds = uniqueIds;
+      }
+      if (data.sessions && typeof data.sessions === 'object') {
+        const now = Date.now();
+        for (const [tok, sess] of Object.entries(data.sessions)) {
+          const s = sess as { username: string; expiresAt: number };
+          if (s && s.expiresAt > now) {
+            activeAdminSessions.set(tok, s);
+          }
+        }
+      }
+      // Write back merged settings to disk
+      try {
+        fs.writeFileSync(SETTINGS_FILE, JSON.stringify({
+          adminChatIds: adminSettings.adminChatIds,
+          sessions: Object.fromEntries(activeAdminSessions)
+        }, null, 2), "utf-8");
+      } catch (e) {}
+    }
+  } catch (err) {
+    console.warn("[Firebase] Could not sync admin settings from Firestore:", err);
   }
 }
 
@@ -140,27 +221,6 @@ let lastVerificationCode: string | null = null;
 let verificationCodeExpiry = 0;
 
 // --- HIGH-LEVEL SECURITY & ENCRYPTION ENGINE ---
-
-// 1. Session Token Storage & Admin Crypto Management
-const activeAdminSessions = new Map<string, { username: string; expiresAt: number }>();
-
-function createAdminSession(username: string): string {
-  const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = Date.now() + 4 * 60 * 60 * 1000; // 4 hours session TTL
-  activeAdminSessions.set(token, { username, expiresAt });
-  return token;
-}
-
-function verifyAdminSession(token?: string): boolean {
-  if (!token) return false;
-  const session = activeAdminSessions.get(token);
-  if (!session) return false;
-  if (Date.now() > session.expiresAt) {
-    activeAdminSessions.delete(token);
-    return false;
-  }
-  return true;
-}
 
 // Clean up expired admin sessions every 10 minutes
 setInterval(() => {
@@ -501,7 +561,8 @@ app.post("/api/admin/verify", adminLoginLimiter, (req, res) => {
 });
 
 // Admin Chat ID Management (Requires Admin Auth Token)
-app.get("/api/admin/chat-ids", requireAdminAuth, (req, res) => {
+app.get("/api/admin/chat-ids", requireAdminAuth, async (req, res) => {
+  await syncAdminSettingsFromFirebase();
   res.json({
     chatIds: adminSettings.adminChatIds,
     primaryId: adminSettings.adminChatIds[0] || DEFAULT_PRIMARY_ADMIN_CHAT_ID,
