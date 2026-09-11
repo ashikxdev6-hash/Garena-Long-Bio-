@@ -1058,15 +1058,7 @@ async function majorLogin(uid: string, access_token: string, open_id: string, pl
         );
       }
 
-      // 4. Check for Login Queue
-      const queueInfo = decoded?.queueInfo || raw["13"];
-      if (queueInfo && (!queueInfo.allow || queueInfo["1"] === false || queueInfo.queueIsFull || queueInfo["4"] === true)) {
-        const waitSecs = queueInfo.needWaitSecs || queueInfo["3"] || 5;
-        const position = queueInfo.queuePosition || queueInfo["2"] || 1;
-        throw new Error(`Free Fire login queue is full (Position: ${position}, Wait: ${waitSecs}s). Please wait and retry.`);
-      }
-
-      // 5. Try decrypting (only if length is multiple of 16)
+      // 4. Try AES decryption (if length is multiple of 16)
       if (data.length % 16 === 0) {
         try {
           const decipher = crypto.createDecipheriv("aes-128-cbc", AES_KEY, AES_IV);
@@ -1074,21 +1066,20 @@ async function majorLogin(uid: string, access_token: string, open_id: string, pl
           decrypted = Buffer.concat([decrypted, decipher.final()]);
 
           const decDecoded = MajorLoginResponse.decode(decrypted) as any;
-          if (decDecoded && decDecoded.token) return decDecoded.token;
+          if (decDecoded && decDecoded.token && decDecoded.token.length > 20) return decDecoded.token;
           const decRaw = parseAnyProto(decrypted);
-          if (decRaw["8"] && typeof decRaw["8"] === "string") return decRaw["8"];
+          if (decRaw["8"] && typeof decRaw["8"] === "string" && decRaw["8"].length > 20) return decRaw["8"];
         } catch (err: any) {
-          // Ignore
+          // Ignore decryption error
         }
       }
 
-      // 6. Robust Extraction: Search the buffer for anything that looks like a JWT or long string
+      // 5. Robust Extraction: Search raw buffer for JWT pattern or long string
       const utf8 = data.toString('utf8');
       const jwtRegex = /ey[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}/g;
       const jwtMatch = utf8.match(jwtRegex);
       if (jwtMatch) return jwtMatch[0];
 
-      // Try to find strings in the data
       for (let i = 0; i < data.length - 2; i++) {
         if (data[i] === 0x32 || data[i] === 0x0a || data[i] === 0x42) {
           const len = data[i+1];
@@ -1097,6 +1088,20 @@ async function majorLogin(uid: string, access_token: string, open_id: string, pl
             if (/^[a-zA-Z0-9._-]+$/.test(str)) return str;
           }
         }
+      }
+
+      // 6. Check for Login Queue (Only if no token could be extracted)
+      const queueInfo = decoded?.queueInfo || (typeof raw["13"] === "object" ? raw["13"] : null);
+      if (queueInfo && (queueInfo.queueIsFull === true || queueInfo["4"] === true || queueInfo.allow === false || queueInfo["1"] === false)) {
+        let rawWait = Number(queueInfo.needWaitSecs ?? queueInfo["3"] ?? 5);
+        if (rawWait > 1000000000) {
+          rawWait = Math.max(1, Math.round(rawWait - Date.now() / 1000));
+        }
+        if (rawWait > 86400 || rawWait < 0 || isNaN(rawWait)) {
+          rawWait = 5;
+        }
+        const position = Number(queueInfo.queuePosition ?? queueInfo["2"] ?? 1);
+        throw new Error(`Free Fire login queue is busy (Position: ${position}, Wait: ${rawWait}s). Please wait a few seconds and retry.`);
       }
 
       lastError = new Error(`MajorLogin Response from ${url} (Status: ${response.status}, Length: ${data.length}). Failed to extract game_token.`);
