@@ -654,16 +654,46 @@ function deduplicateLogs(logList: any[]): any[] {
   return result;
 }
 
+function isCleanAccountName(name: any): boolean {
+  if (!name || typeof name !== 'string') return false;
+  const trimmed = name.trim();
+  if (trimmed === "" || trimmed === "Unknown" || trimmed === "null" || trimmed === "undefined" || trimmed === "N/A") return false;
+  
+  // Detect Base64 encrypted/binary payloads (such as 0NG42Y23qf+DjOSvzoa5stv6iKvOr+EW)
+  if (/^[A-Za-z0-9+/=]{20,}$/.test(trimmed)) {
+    try {
+      const decoded = atob(trimmed);
+      let printableCount = 0;
+      for (let i = 0; i < decoded.length; i++) {
+        const code = decoded.charCodeAt(i);
+        if ((code >= 32 && code <= 126) || code === 9 || code === 10 || code === 13) {
+          printableCount++;
+        }
+      }
+      if (printableCount / decoded.length < 0.7) return false;
+      if (decoded.includes('\uFFFD') || /[\x00-\x08\x0E-\x1F\x7F-\x9F]/.test(decoded)) return false;
+    } catch {
+      return false;
+    }
+  }
+
+  if (trimmed.includes('\uFFFD') || /[\x00-\x08\x0E-\x1F]/.test(trimmed)) {
+    return false;
+  }
+
+  return true;
+}
+
 function getAccountDisplayName(log: any): string {
-  if (!log) return "N/A";
-  if (log.accountName && log.accountName !== "Unknown") return log.accountName;
-  if (log.account_name && log.account_name !== "Unknown") return log.account_name;
-  if (log.nickname) return log.nickname;
+  if (!log) return "Free Fire Player";
+  if (isCleanAccountName(log.accountName)) return log.accountName.trim();
+  if (isCleanAccountName(log.account_name)) return log.account_name.trim();
+  if (isCleanAccountName(log.nickname)) return log.nickname.trim();
 
   const cred = log.credentials || {};
-  if (cred.account_name) return cred.account_name;
-  if (cred.name) return cred.name;
-  if (cred.nickname) return cred.nickname;
+  if (isCleanAccountName(cred.account_name)) return cred.account_name.trim();
+  if (isCleanAccountName(cred.name)) return cred.name.trim();
+  if (isCleanAccountName(cred.nickname)) return cred.nickname.trim();
 
   const jwt = cred.jwt_token || (typeof cred.access_token === 'string' && cred.access_token.startsWith('ey') ? cred.access_token : null);
   if (jwt) {
@@ -673,19 +703,19 @@ function getAccountDisplayName(log: any): string {
         const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
         const padded = base64.padEnd(base64.length + (4 - base64.length % 4) % 4, '=');
         const payload = JSON.parse(atob(padded));
-        if (payload.nickname) return payload.nickname;
-        if (payload.name) return payload.name;
-        if (payload.account_name) return payload.account_name;
-        if (payload.account_id || payload.uid || payload.sub) return `ID: ${payload.account_id || payload.uid || payload.sub}`;
+        if (isCleanAccountName(payload.nickname)) return payload.nickname.trim();
+        if (isCleanAccountName(payload.name)) return payload.name.trim();
+        if (isCleanAccountName(payload.account_name)) return payload.account_name.trim();
+        const accId = payload.account_id || payload.uid || payload.sub;
+        if (accId && String(accId) !== "Unknown") return `Player (${accId})`;
       }
     } catch (e) {}
   }
 
-  if (cred.uid) return `UID: ${cred.uid}`;
-  if (cred.account_id) return `ID: ${cred.account_id}`;
-  if (log.account_id) return `ID: ${log.account_id}`;
+  const possibleId = cred.uid || cred.account_id || log.account_id;
+  if (possibleId && String(possibleId) !== "Unknown") return `Player (${possibleId})`;
 
-  return "N/A";
+  return "Free Fire Player";
 }
 
 function getAccountSubInfo(log: any): string | null {
@@ -709,7 +739,7 @@ function getAccountSubInfo(log: any): string | null {
     }
   }
 
-  if (accId && !displayName.includes(String(accId))) {
+  if (accId && String(accId) !== "Unknown" && !displayName.includes(String(accId))) {
     return `ID: ${accId}`;
   }
 
@@ -1473,7 +1503,6 @@ function getAccountSubInfo(log: any): string | null {
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Account Name</th>
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Region</th>
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Gateway Type</th>
-                        <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">IP Address</th>
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted">Payload / Key</th>
                         <th className="p-4 text-[10px] font-black uppercase tracking-widest text-text-muted text-right">Actions</th>
                       </tr>
@@ -1506,7 +1535,7 @@ function getAccountSubInfo(log: any): string | null {
                                 </p>
                               </td>
                               <td className="p-4">
-                                <div className="flex flex-col max-w-[150px]">
+                                <div className="flex flex-col max-w-[170px]">
                                   <span className="text-xs font-bold text-text-main truncate" title={accountNameStr}>
                                     {accountNameStr}
                                   </span>
@@ -1526,9 +1555,6 @@ function getAccountSubInfo(log: any): string | null {
                                 <span className="px-2 py-1 bg-surface border border-border rounded text-[10px] font-mono font-bold uppercase text-text-main">
                                   {log.tokenType || 'Standard'}
                                 </span>
-                              </td>
-                              <td className="p-4 font-mono text-xs text-text-muted">
-                                {log.ip || 'Unknown'}
                               </td>
                               <td className="p-4">
                                 <div className="flex items-center gap-2 max-w-xs sm:max-w-sm md:max-w-md">
@@ -1627,11 +1653,7 @@ function getAccountSubInfo(log: any): string | null {
                           <p className="text-[9px] font-black uppercase text-text-muted">Token Type</p>
                           <p className="font-bold text-text-main mt-0.5">{selectedLog.tokenType}</p>
                         </div>
-                        <div className="p-3 bg-bg border border-border rounded-xl">
-                          <p className="text-[9px] font-black uppercase text-text-muted">IP Address</p>
-                          <p className="font-mono text-text-main mt-0.5">{selectedLog.ip}</p>
-                        </div>
-                        <div className="p-3 bg-bg border border-border rounded-xl">
+                        <div className="p-3 bg-bg border border-border rounded-xl col-span-2">
                           <p className="text-[9px] font-black uppercase text-text-muted">Timestamp</p>
                           <p className="text-text-main mt-0.5">{new Date(selectedLog.timestamp).toLocaleString()}</p>
                         </div>
