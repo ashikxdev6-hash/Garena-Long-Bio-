@@ -636,17 +636,54 @@ function getCredentialFingerprint(creds: any): string {
   return JSON.stringify(creds).trim();
 }
 
+function extractAccountIdFromLog(log: any): string | null {
+  if (!log) return null;
+  if (log.account_id && String(log.account_id) !== "Unknown" && /^\d+$/.test(String(log.account_id))) {
+    return String(log.account_id).trim();
+  }
+  const cred = log.credentials || {};
+  if (cred.account_id && /^\d+$/.test(String(cred.account_id))) return String(cred.account_id).trim();
+  if (cred.uid && /^\d+$/.test(String(cred.uid))) return String(cred.uid).trim();
+
+  const jwt = cred.jwt_token || (typeof cred.access_token === 'string' && cred.access_token.startsWith('ey') ? cred.access_token : null);
+  if (jwt) {
+    try {
+      const parts = jwt.split('.');
+      if (parts.length >= 2) {
+        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64.padEnd(base64.length + (4 - base64.length % 4) % 4, '=');
+        const payload = JSON.parse(atob(padded));
+        const acc = payload.account_id || payload.uid || payload.sub;
+        if (acc && /^\d+$/.test(String(acc))) return String(acc).trim();
+      }
+    } catch {}
+  }
+  return null;
+}
+
 function deduplicateLogs(logList: any[]): any[] {
   if (!Array.isArray(logList)) return [];
+  
+  // Sort logs by timestamp descending so newest records come first
+  const sorted = [...logList].filter(Boolean).sort((a, b) => {
+    const timeA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+    const timeB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+    return timeB - timeA;
+  });
+
   const seen = new Set<string>();
   const result: any[] = [];
 
-  for (const log of logList) {
+  for (const log of sorted) {
+    const accId = extractAccountIdFromLog(log);
     const fingerprint = getCredentialFingerprint(log.credentials);
-    const key = fingerprint ? fingerprint : (log.id || Math.random().toString());
+    const key = accId ? `acc_${accId}` : (fingerprint ? `fp_${fingerprint}` : (log.id || Math.random().toString()));
 
     if (!seen.has(key)) {
       seen.add(key);
+      if (accId && !log.account_id) {
+        log.account_id = accId;
+      }
       result.push(log);
     }
   }
@@ -979,7 +1016,8 @@ function getAccountSubInfo(log: any): string | null {
         !q ||
         (log.id && log.id.toLowerCase().includes(q)) ||
         (log.region && log.region.toLowerCase().includes(q)) ||
-        (log.ip && log.ip.includes(q)) ||
+        (log.accountName && log.accountName.toLowerCase().includes(q)) ||
+        (log.account_id && String(log.account_id).toLowerCase().includes(q)) ||
         (log.tokenType && log.tokenType.toLowerCase().includes(q)) ||
         JSON.stringify(log.credentials || {}).toLowerCase().includes(q);
 

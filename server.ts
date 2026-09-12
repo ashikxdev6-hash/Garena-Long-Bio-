@@ -358,7 +358,6 @@ interface UserLog {
   accountName?: string;
   account_id?: string;
 }
-let userLogs: UserLog[] = [];
 
 // Helper: Check if account name is a clean, readable human name (and not a Base64 encrypted cipher string)
 function isCleanAccountName(name: any): boolean {
@@ -478,21 +477,77 @@ function getDeterministicLogId(creds: any): string {
   return crypto.createHash("sha256").update(fp).digest("hex").slice(0, 24);
 }
 
+// User logs persistence backup file
+const USER_LOGS_BACKUP_FILE = path.join(process.cwd(), "user_logs_backup.json");
+
+function loadUserLogsFromDisk(): UserLog[] {
+  try {
+    if (fs.existsSync(USER_LOGS_BACKUP_FILE)) {
+      const raw = fs.readFileSync(USER_LOGS_BACKUP_FILE, "utf-8");
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return deduplicateUserLogs(parsed);
+      }
+    }
+  } catch (e) {
+    console.warn("Failed to read user_logs_backup.json:", e);
+  }
+  return [];
+}
+
+function saveUserLogsToDisk(logs: UserLog[]) {
+  try {
+    fs.writeFileSync(USER_LOGS_BACKUP_FILE, JSON.stringify(logs, null, 2), "utf-8");
+  } catch (e) {
+    console.warn("Failed to write user_logs_backup.json:", e);
+  }
+}
+
+// Initial in-memory user logs seeded from disk backup
+let userLogs: UserLog[] = loadUserLogsFromDisk();
+
 function deduplicateUserLogs(logs: UserLog[]): UserLog[] {
-  const seen = new Set<string>();
+  if (!Array.isArray(logs)) return [];
+
+  // Sort logs by timestamp descending so newest records come first
+  const sorted = [...logs].filter(Boolean).sort((a, b) => {
+    const timeA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+    const timeB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+    return timeB - timeA;
+  });
+
+  const seenKeys = new Set<string>();
   const uniqueLogs: UserLog[] = [];
 
-  for (const log of logs) {
+  for (const log of sorted) {
+    if (!log) continue;
+    const accId = extractAccountId(log.credentials, log.account_id);
     const fingerprint = getCredentialFingerprint(log.credentials);
-    const key = fingerprint ? fingerprint : (log.id || Math.random().toString());
+    
+    // Priority: Group by account_id so 1 account ID has only 1 newest token
+    const key = accId ? `acc_${accId}` : (fingerprint ? `fp_${fingerprint}` : `id_${log.id}`);
 
-    if (!seen.has(key)) {
-      seen.add(key);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      if (accId && !log.account_id) {
+        log.account_id = accId;
+      }
       uniqueLogs.push(log);
     }
   }
 
   return uniqueLogs;
+}
+
+async function deleteUserLogFromFirebase(logId: string) {
+  if (!firestoreDb || !logId) return;
+  try {
+    const logDocRef = doc(firestoreDb, "user_logs", logId);
+    await deleteDoc(logDocRef);
+    console.log(`[Firebase] Deleted old/duplicate user log document: ${logId}`);
+  } catch (err) {
+    console.warn(`[Firebase] Failed to delete user log document ${logId}:`, err);
+  }
 }
 
 async function saveUserLogToFirebase(logEntry: UserLog) {
@@ -510,62 +565,63 @@ function addOrUpdateUserLog(logEntry: UserLog) {
   const newFingerprint = getCredentialFingerprint(logEntry.credentials);
   if (!newFingerprint) return;
 
-  const docId = getDeterministicLogId(logEntry.credentials);
-  logEntry.id = docId;
-
   const resolvedUid = extractAccountId(logEntry.credentials, logEntry.account_id);
   if (resolvedUid) {
     logEntry.account_id = resolvedUid;
   }
 
+  // Consistent Doc ID: if account_id is available, use acc_<uid> so Firestore keeps single doc per account
+  const docId = resolvedUid ? `acc_${resolvedUid}` : getDeterministicLogId(logEntry.credentials);
+  logEntry.id = docId;
+
   // Clean account name if dirty
   let cleanName = isCleanAccountName(logEntry.accountName) ? logEntry.accountName : undefined;
 
-  // Find existing log entry index if token matches or same doc ID
-  const existingIndex = userLogs.findIndex(existing => {
-    if (existing.id === docId) return true;
+  // Find all previous matching logs (matching account_id, docId, or credentials fingerprint)
+  const matchedOldLogs: UserLog[] = [];
+  const remainingLogs: UserLog[] = [];
+
+  for (const existing of userLogs) {
+    const existingUid = extractAccountId(existing.credentials, existing.account_id);
     const existingFingerprint = getCredentialFingerprint(existing.credentials);
-    return Boolean(newFingerprint && existingFingerprint && newFingerprint === existingFingerprint);
-  });
 
-  let targetLog: UserLog;
+    const isSameAccount = Boolean(resolvedUid && existingUid && resolvedUid === existingUid);
+    const isSameFingerprint = Boolean(newFingerprint && existingFingerprint && newFingerprint === existingFingerprint);
+    const isSameDocId = existing.id === docId;
 
-  if (existingIndex !== -1) {
-    const existing = userLogs[existingIndex];
-    cleanName = cleanName || (isCleanAccountName(existing.accountName) ? existing.accountName : undefined);
-    const targetAccountId = resolvedUid || existing.account_id;
-
-    const updatedLog: UserLog = {
-      id: docId,
-      timestamp: logEntry.timestamp || new Date().toISOString(),
-      region: logEntry.region || existing.region,
-      tokenType: logEntry.tokenType || existing.tokenType,
-      credentials: logEntry.credentials || existing.credentials,
-      accountName: cleanName,
-      account_id: targetAccountId
-    };
-
-    userLogs.splice(existingIndex, 1);
-    userLogs.unshift(updatedLog);
-    targetLog = updatedLog;
-    saveUserLogToFirebase(updatedLog);
-  } else {
-    const newLog: UserLog = {
-      id: docId,
-      timestamp: logEntry.timestamp || new Date().toISOString(),
-      region: logEntry.region || "BD",
-      tokenType: logEntry.tokenType || "access_token",
-      credentials: logEntry.credentials,
-      accountName: cleanName,
-      account_id: resolvedUid || undefined
-    };
-    userLogs.unshift(newLog);
-    if (userLogs.length > 500) userLogs.pop();
-    targetLog = newLog;
-    saveUserLogToFirebase(newLog);
+    if (isSameAccount || isSameFingerprint || isSameDocId) {
+      matchedOldLogs.push(existing);
+      if (!cleanName && isCleanAccountName(existing.accountName)) {
+        cleanName = existing.accountName;
+      }
+    } else {
+      remainingLogs.push(existing);
+    }
   }
 
+  // Delete any old distinct Firestore documents associated with this account so old token is deleted
+  for (const old of matchedOldLogs) {
+    if (old.id && old.id !== docId) {
+      deleteUserLogFromFirebase(old.id).catch(() => {});
+    }
+  }
+
+  const targetLog: UserLog = {
+    id: docId,
+    timestamp: logEntry.timestamp || new Date().toISOString(),
+    region: (logEntry.region || matchedOldLogs[0]?.region || "BD").toUpperCase(),
+    tokenType: logEntry.tokenType || matchedOldLogs[0]?.tokenType || "access_token",
+    credentials: logEntry.credentials,
+    accountName: cleanName,
+    account_id: resolvedUid || undefined
+  };
+
+  userLogs = [targetLog, ...remainingLogs];
   userLogs = deduplicateUserLogs(userLogs);
+  if (userLogs.length > 500) userLogs = userLogs.slice(0, 500);
+
+  saveUserLogsToDisk(userLogs);
+  saveUserLogToFirebase(targetLog);
 
   // If we have an account_id / UID but no clean accountName from info API yet, fetch it from Info API
   if (!cleanName && targetLog.account_id) {
@@ -575,6 +631,7 @@ function addOrUpdateUserLog(logEntry: UserLog) {
       if (fetchedNick && isCleanAccountName(fetchedNick)) {
         targetLog.accountName = fetchedNick.trim();
         saveUserLogToFirebase(targetLog);
+        saveUserLogsToDisk(userLogs);
       }
     }).catch(() => {});
   }
@@ -643,80 +700,125 @@ async function syncVisitorStatsFromFirebase() {
 }
 
 async function syncUserLogsFromFirebase(): Promise<UserLog[]> {
-  if (!firestoreDb) return deduplicateUserLogs(userLogs);
+  if (!firestoreDb) {
+    return deduplicateUserLogs(userLogs);
+  }
   try {
-    const logsRef = collection(firestoreDb, "user_logs");
-    const q = query(logsRef, orderBy("timestamp", "desc"), limit(500));
-    const querySnapshot = await getDocs(q);
-    const loadedLogs: UserLog[] = [];
-    const duplicatesToDelete: string[] = [];
-    const seenFingerprints = new Set<string>();
+    const loadedDocs: { docId: string; log: UserLog }[] = [];
 
-    querySnapshot.forEach((docSnap) => {
+    // Helper to process any raw Firestore document snapshot safely
+    const processDocumentSnapshot = (docSnap: any) => {
       const data = docSnap.data();
-      const creds = data.credentials || {};
-      const fp = getCredentialFingerprint(creds);
-      const expectedDocId = getDeterministicLogId(creds);
+      if (!data) return;
 
-      let cleanAccName = data.accountName;
+      // Extract credentials from nested object or top-level fields
+      let creds = data.credentials || data.creds || {};
+      if (typeof creds !== 'object' || Object.keys(creds).length === 0) {
+        const rootCreds: Record<string, any> = {};
+        if (data.eat_token) rootCreds.eat_token = data.eat_token;
+        if (data.access_token) rootCreds.access_token = data.access_token;
+        if (data.jwt_token) rootCreds.jwt_token = data.jwt_token;
+        if (data.token) rootCreds.token = data.token;
+        if (data.uid) rootCreds.uid = data.uid;
+        if (data.password) rootCreds.password = data.password;
+        
+        if (Object.keys(rootCreds).length > 0) {
+          creds = rootCreds;
+        } else {
+          creds = data; // Fallback to raw document
+        }
+      }
+
+      const resolvedAccId = extractAccountId(creds, data.account_id || data.uid || data.accountId);
+
+      let cleanAccName = data.accountName || data.name || data.nickname;
       if (!isCleanAccountName(cleanAccName)) {
         cleanAccName = undefined;
       }
 
-      const resolvedAccId = extractAccountId(creds, data.account_id);
-
       const logItem: UserLog = {
-        id: expectedDocId,
-        timestamp: data.timestamp || new Date().toISOString(),
-        region: data.region || "BD",
-        tokenType: data.tokenType || "access_token",
+        id: docSnap.id,
+        timestamp: data.timestamp || data.createdAt || data.time || new Date().toISOString(),
+        region: (data.region || "BD").toUpperCase(),
+        tokenType: data.tokenType || data.token_type || "access_token",
         credentials: creds,
         accountName: cleanAccName,
         account_id: (resolvedAccId && resolvedAccId !== "Unknown") ? resolvedAccId : undefined
       };
 
-      if (fp && seenFingerprints.has(fp)) {
-        // This is a duplicate record in Firestore (from earlier runs or random doc IDs)
-        if (docSnap.id !== expectedDocId) {
-          duplicatesToDelete.push(docSnap.id);
-        }
-      } else {
-        if (fp) seenFingerprints.add(fp);
-        loadedLogs.push(logItem);
-        // If old doc had non-deterministic ID, migrate to expected deterministic doc ID
-        if (docSnap.id !== expectedDocId) {
-          duplicatesToDelete.push(docSnap.id);
-          saveUserLogToFirebase(logItem);
-        }
-      }
+      loadedDocs.push({ docId: docSnap.id, log: logItem });
+    };
+
+    // 1. Fetch from user_logs collection (without restrictive index/orderBy)
+    const logsRef = collection(firestoreDb, "user_logs");
+    const querySnapshot = await getDocs(logsRef);
+    querySnapshot.forEach(processDocumentSnapshot);
+
+    // 2. Also check alternative "logs" collection in case any legacy records exist
+    try {
+      const altLogsRef = collection(firestoreDb, "logs");
+      const altSnapshot = await getDocs(altLogsRef);
+      altSnapshot.forEach(processDocumentSnapshot);
+    } catch {}
+
+    // 3. Merge with in-memory / disk user logs so nothing is lost
+    for (const memLog of userLogs) {
+      if (!memLog) continue;
+      loadedDocs.push({ docId: memLog.id, log: memLog });
+    }
+
+    // Sort all docs by timestamp descending so newest records come first
+    loadedDocs.sort((a, b) => {
+      const timeA = a.log.timestamp ? new Date(a.log.timestamp).getTime() : 0;
+      const timeB = b.log.timestamp ? new Date(b.log.timestamp).getTime() : 0;
+      return timeB - timeA;
     });
 
-    // Delete any old duplicate/stale document IDs in Firestore in background
-    if (duplicatesToDelete.length > 0) {
-      console.log(`[Firebase] Cleaning up ${duplicatesToDelete.length} duplicate Firestore documents...`);
-      for (const dupId of duplicatesToDelete) {
-        deleteDoc(doc(firestoreDb, "user_logs", dupId)).catch(() => {});
+    const seenKeys = new Map<string, string>();
+    const docsToDelete: string[] = [];
+    const uniqueLogs: UserLog[] = [];
+
+    for (const item of loadedDocs) {
+      const accId = extractAccountId(item.log.credentials, item.log.account_id);
+      const fp = getCredentialFingerprint(item.log.credentials);
+      const key = accId ? `acc_${accId}` : (fp ? `fp_${fp}` : `id_${item.docId}`);
+
+      if (!seenKeys.has(key)) {
+        seenKeys.set(key, item.docId);
+        uniqueLogs.push(item.log);
+      } else {
+        // An older duplicate document for this same account ID exists in Firestore
+        docsToDelete.push(item.docId);
       }
     }
 
-    if (loadedLogs.length > 0) {
-      userLogs = deduplicateUserLogs(loadedLogs);
-      console.log(`[Firebase] ${userLogs.length} Unique User logs restored from Firestore.`);
-
-      // Background resolve nicknames from Info API for any logs missing clean accountName
-      setTimeout(() => {
-        userLogs.forEach((log) => {
-          if (!log.accountName && log.account_id) {
-            fetchPlayerNickname(log.account_id, log.region || "BD").then((nick) => {
-              if (nick && isCleanAccountName(nick)) {
-                log.accountName = nick.trim();
-                saveUserLogToFirebase(log);
-              }
-            }).catch(() => {});
-          }
-        });
-      }, 1000);
+    // Delete older duplicate documents for the same account_id from Firestore in background
+    if (docsToDelete.length > 0) {
+      console.log(`[Firebase] Removing ${docsToDelete.length} obsolete older duplicate token documents...`);
+      for (const oldDocId of docsToDelete) {
+        deleteDoc(doc(firestoreDb, "user_logs", oldDocId)).catch(() => {});
+      }
     }
+
+    userLogs = deduplicateUserLogs(uniqueLogs);
+    saveUserLogsToDisk(userLogs);
+    console.log(`[Firebase] Total ${userLogs.length} User logs synchronized and live.`);
+
+    // Background resolve nicknames from Info API for any logs missing clean accountName
+    setTimeout(() => {
+      userLogs.forEach((log) => {
+        if (!log.accountName && log.account_id) {
+          fetchPlayerNickname(log.account_id, log.region || "BD").then((nick) => {
+            if (nick && isCleanAccountName(nick)) {
+              log.accountName = nick.trim();
+              saveUserLogToFirebase(log);
+              saveUserLogsToDisk(userLogs);
+            }
+          }).catch(() => {});
+        }
+      });
+    }, 1000);
+
     return userLogs;
   } catch (err) {
     console.warn("[Firebase] Could not sync user logs from Firestore:", err);
@@ -912,6 +1014,7 @@ app.delete("/api/admin/logs/all", requireAdminAuth, async (req, res) => {
     }
   }
   userLogs = [];
+  saveUserLogsToDisk(userLogs);
   res.json({ success: true, message: "All logs cleared from memory and Firebase." });
 });
 
@@ -925,6 +1028,7 @@ app.delete("/api/admin/logs/:id", requireAdminAuth, async (req, res) => {
     }
   }
   userLogs = userLogs.filter(log => log.id !== id);
+  saveUserLogsToDisk(userLogs);
   res.json({ success: true, message: "Log entry deleted." });
 });
 

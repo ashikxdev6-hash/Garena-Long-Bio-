@@ -1,21 +1,8 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /site_stats/{statId} {
-      allow read: if true;
-      allow write: if true;
-    }
-    match /active_visitors/{visitorId} {
-      allow read: if true;
-      allow write: if true;
-    }
-    match /user_logs/{logId} {
-      allow read: if true;
-      allow write: if true;
-    }
-    match /app_config/{configId} {
-      allow read: if true;
-      allow write: if true;
+    match /{document=**} {
+      allow read, write: if true;
     }
   }
 }
